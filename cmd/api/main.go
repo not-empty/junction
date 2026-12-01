@@ -40,7 +40,7 @@ func run() error {
 
 	defer closeDeps()
 
-	// pprof is served there too, so it must never share the API's port.
+	// Metrics are served on METRICS_ADDR, a private port apart from the API's.
 	var metrics *observability.Metrics
 	if cfg.MetricsAddr != "" {
 		metrics = observability.New()

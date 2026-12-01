@@ -120,7 +120,7 @@ Optional, enabled by `METRICS_ADDR` (e.g. `:9091`). Without it there is no metri
 - A collector for `database/sql` `DB.Stats()`: in use, idle, wait count, wait duration. The pool waits in the results come from it.
 - Go runtime and process collectors (goroutines, GC, RSS, CPU, open files).
 
-Lives in `platform/observability`, wired in `cmd/api/main.go`; `database.DB.Stats()` feeds the pool collector. pprof and expvar are served on the same private port. Adds `github.com/prometheus/client_golang`. Without it a service can still be tested from the client side, but the server half of the results above (in flight, pool waits, rejected) is not visible.
+Lives in `platform/observability`, wired in `cmd/api/main.go`; `database.DB.Stats()` feeds the pool collector. `/metrics` is served on a private port of its own (`METRICS_ADDR`). Adds `github.com/prometheus/client_golang`. Without it a service can still be tested from the client side, but the server half of the results above (in flight, pool waits, rejected) is not visible.
 
 ### 6. Go runtime settings for small containers
 

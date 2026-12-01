@@ -204,7 +204,7 @@ Every process reads its settings from environment variables. A `.env` file in th
 | `MAX_BODY_BYTES` | api | `1048576` | Largest accepted request body |
 | `HTTP_MAX_IN_FLIGHT` | api | unset (no limit) | Requests answered at the same time. Above it a request waits for a slot, then gets `503` with `Retry-After: 1`. `GET /health` is never limited. See [Capacity](#capacity) |
 | `HTTP_IN_FLIGHT_WAIT` | api | `0.1` | How long a request waits for a slot: seconds (`0.1`) or a Go duration (`100ms`) |
-| `METRICS_ADDR` | api | unset (off) | Address of the Prometheus, pprof and expvar server, e.g. `127.0.0.1:9091`. Keep it private: pprof exposes the process |
+| `METRICS_ADDR` | api | unset (off) | Address of the Prometheus `/metrics` server, e.g. `127.0.0.1:9091`. Keep it private |
 | `DB_MAX_OPEN_CONNS` | all | `25` | Connection pool size. Keep it above `HTTP_MAX_IN_FLIGHT` |
 | `DB_MAX_IDLE_CONNS` | all | `10` | Idle connections kept in the pool |
 | `GOMAXPROCS` | all | CPU count | Read by the Go runtime. Set `1` below one vCPU |
@@ -283,7 +283,7 @@ platform/           shared building blocks, free of business rules
 ├── httpserver/     server, graceful shutdown, recover, CORS, in-flight limit and body limit middleware
 ├── httpx/          JSON request decoding and responses
 ├── migration/      golang-migrate over the embedded files
-├── observability/  Prometheus metrics, pprof and expvar on a private port (METRICS_ADDR)
+├── observability/  Prometheus metrics on a private port (METRICS_ADDR)
 ├── payload/        JSON decoding for queue and event payloads
 ├── queue/          queue registry and omniq adapter
 └── validation/     struct validation into field errors

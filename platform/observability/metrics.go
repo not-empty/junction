@@ -1,6 +1,5 @@
-// Package observability exports the API's metrics: Prometheus (/metrics),
-// pprof (/debug/pprof/) and expvar (/debug/vars), on a port of their own,
-// apart from the API. It is off unless METRICS_ADDR is set.
+// Package observability exports the API's Prometheus metrics (/metrics) on a
+// port of their own, apart from the API. It is off unless METRICS_ADDR is set.
 //
 // The metric names follow the common Prometheus conventions (process_*, go_*,
 // http_server_*, go_sql_*), so dashboards and load test reports built for

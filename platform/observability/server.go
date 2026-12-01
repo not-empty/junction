@@ -3,39 +3,30 @@ package observability
 import (
 	"context"
 	"errors"
-	"expvar"
 	"log/slog"
 	"net/http"
-	"net/http/pprof"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// Handler serves /metrics, /debug/pprof/ and /debug/vars. It is never mounted
-// on the API's mux: pprof exposes the process and must stay on a private port.
+// Handler serves /metrics. It is never mounted on the API's mux: the metrics
+// stay on a private port, apart from the API's traffic.
 func (m *Metrics) Handler() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.Handle("GET /metrics", promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{}))
-	mux.Handle("GET /debug/vars", expvar.Handler())
-	mux.HandleFunc("GET /debug/pprof/", pprof.Index)
-	mux.HandleFunc("GET /debug/pprof/cmdline", pprof.Cmdline)
-	mux.HandleFunc("GET /debug/pprof/profile", pprof.Profile)
-	mux.HandleFunc("GET /debug/pprof/symbol", pprof.Symbol)
-	mux.HandleFunc("POST /debug/pprof/symbol", pprof.Symbol)
-	mux.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
 
 	return mux
 }
 
-// Serve runs the metrics server until ctx ends. No write timeout: a CPU
-// profile or a trace take as long as the seconds asked for.
+// Serve runs the metrics server until ctx ends.
 func (m *Metrics) Serve(ctx context.Context, addr string) error {
 	server := &http.Server{
 		Addr:              addr,
 		Handler:           m.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      10 * time.Second,
 	}
 
 	errCh := make(chan error, 1)

@@ -87,7 +87,7 @@ func TestMiddlewareCountsPanicAs500AndRepanics(t *testing.T) {
 	}
 }
 
-func TestHandlerServesMetricsPprofAndExpvar(t *testing.T) {
+func TestHandlerServesMetrics(t *testing.T) {
 	m := New()
 	m.RegisterDB("test", fakeDB{stats: sql.DBStats{MaxOpenConnections: 25, InUse: 3, WaitCount: 7, WaitDuration: 2 * time.Second}})
 	newTestServer(m).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ok", nil))
@@ -110,14 +110,6 @@ func TestHandlerServesMetricsPprofAndExpvar(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("/metrics misses %q", want)
 		}
-	}
-
-	if body := get(t, server.URL+"/debug/vars"); !strings.Contains(body, "memstats") {
-		t.Error("/debug/vars misses memstats")
-	}
-
-	if body := get(t, server.URL+"/debug/pprof/"); !strings.Contains(body, "goroutine") {
-		t.Error("/debug/pprof/ misses the profile index")
 	}
 }
 
