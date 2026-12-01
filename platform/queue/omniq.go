@@ -27,7 +27,7 @@ func OmniqHandler(handler Handler, timeout time.Duration) omniq.ConsumeHandler {
 		}
 
 		var appErr *apperror.Error
-		if errors.As(err, &appErr) {
+		if errors.As(err, &appErr) && !appErr.Temporary() {
 			slog.Warn("job discarded", "queue", jobCtx.Queue, "job_id", jobCtx.JobID, "error", err)
 			return
 		}

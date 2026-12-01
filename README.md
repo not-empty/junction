@@ -94,7 +94,7 @@ The point is that step 3 costs you very little, because step 1 never let HTTP le
 
 ### How each mode treats errors
 
-Business errors are `apperror.Error` values, and every entry reads them the same way: the input was wrong, so trying again will not help.
+Business errors are `apperror.Error` values, and every entry reads them the same way: the input was wrong, so trying again will not help. The one exception is `Unavailable` (the service is busy): `Temporary()` answers true and the worker and the event consumer treat it like any other error, so it is retried.
 
 | Mode | `apperror.Error` | Any other error |
 |------|------------------|-----------------|
@@ -111,6 +111,7 @@ Business errors are `apperror.Error` values, and every entry reads them the same
 | `Conflict` | 409 |
 | `PayloadTooLarge` | 413 |
 | `Validation` | 422 |
+| `Unavailable` | 503, with `Retry-After` when `RetryAfter` is set |
 
 ---
 
@@ -201,14 +202,46 @@ Every process reads its settings from environment variables. A `.env` file in th
 | `PORT` | api | `8080` | HTTP port |
 | `CORS_ALLOWED_ORIGINS` | api | required | `*`, or a comma-separated list. `https://*.example.com` matches any subdomain |
 | `MAX_BODY_BYTES` | api | `1048576` | Largest accepted request body |
+| `HTTP_MAX_IN_FLIGHT` | api | unset (no limit) | Requests answered at the same time. Above it a request waits for a slot, then gets `503` with `Retry-After: 1`. `GET /health` is never limited. See [Capacity](#capacity) |
+| `HTTP_IN_FLIGHT_WAIT` | api | `0.1` | How long a request waits for a slot: seconds (`0.1`) or a Go duration (`100ms`) |
+| `METRICS_ADDR` | api | unset (off) | Address of the Prometheus, pprof and expvar server, e.g. `127.0.0.1:9091`. Keep it private: pprof exposes the process |
+| `DB_MAX_OPEN_CONNS` | all | `25` | Connection pool size. Keep it above `HTTP_MAX_IN_FLIGHT` |
+| `DB_MAX_IDLE_CONNS` | all | `10` | Idle connections kept in the pool |
+| `GOMAXPROCS` | all | CPU count | Read by the Go runtime. Set `1` below one vCPU |
+| `GOMEMLIMIT` | all | unset | Read by the Go runtime. About 85% of the container memory, e.g. `170MiB` for 205 MB |
 | `REDIS_HOST` | worker | required | omniq Redis host |
 | `REDIS_PORT` | worker | required | omniq Redis port |
 | `KAFKA_BROKERS` | event | required | Comma-separated broker list |
 | `KAFKA_GROUP_ID` | event | `junction` | Consumer group |
 
+Numeric settings fail at start when set to zero, a negative number or text; leave them unset for the default.
+
 `COMPOSE_PROFILES`, `MYSQL_*`, `POSTGRES_*` and `KAFKA_PORT` in `.env.example` are only read by `docker-compose.yml`.
 
 Every process connects to the database on start, since all entries share the same repositories. A new shared dependency is declared once, in `platform/bootstrap/deps.go`, and becomes available to every mode without touching `cmd/`.
+
+---
+
+## Capacity
+
+An API on this architecture was load tested on 0.2 vCPU and 205 MB; [metrics.md](metrics.md) has the method and the numbers. In short:
+
+- CPU is the limit, not memory: it stayed under 50 MB while CPU was pinned at the quota.
+- Without a limit, overload becomes a queue for everyone: latency goes past a second and goroutines grow without bound.
+- With `HTTP_MAX_IN_FLIGHT=16` it kept answering at its ceiling with p95 around 100 ms and refused the excess with `503` in under 100 ms.
+
+Starting point for a 0.2 vCPU / 205 MB task:
+
+```
+HTTP_MAX_IN_FLIGHT=16
+HTTP_IN_FLIGHT_WAIT=0.1
+GOMAXPROCS=1
+GOMEMLIMIT=170MiB
+```
+
+Scale the in-flight limit with CPU, not memory, keep it below `DB_MAX_OPEN_CONNS`, and scale out on requests per task rather than on CPU: with a hard quota CPU reads 100% long before latency moves. Clients should retry only `GET` on `503`, honoring `Retry-After` with backoff and jitter.
+
+Set `METRICS_ADDR` to measure your own service: `http_server_requests_rejected_total` counts refusals, `http_server_requests_in_flight` and `go_sql_*` show whether requests are waiting on the database pool.
 
 ---
 
@@ -247,9 +280,10 @@ platform/           shared building blocks, free of business rules
 ├── config/         .env and environment loading
 ├── database/       MySQL or Postgres pool, transactions, query helpers, ULIDs
 ├── event/          event registry, dispatcher and Kafka subscriber
-├── httpserver/     server, graceful shutdown, recover, CORS and body limit middleware
+├── httpserver/     server, graceful shutdown, recover, CORS, in-flight limit and body limit middleware
 ├── httpx/          JSON request decoding and responses
 ├── migration/      golang-migrate over the embedded files
+├── observability/  Prometheus metrics, pprof and expvar on a private port (METRICS_ADDR)
 ├── payload/        JSON decoding for queue and event payloads
 ├── queue/          queue registry and omniq adapter
 └── validation/     struct validation into field errors

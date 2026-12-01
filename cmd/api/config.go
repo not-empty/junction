@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/not-empty/junction/platform/config"
 )
@@ -19,6 +20,12 @@ type Config struct {
 	Port               string
 	CORSAllowedOrigins []string
 	MaxBodyBytes       int64
+	// Optional: 0 is no limit. Above it a request waits up to InFlightWait
+	// for a slot, then gets 503 with Retry-After.
+	MaxInFlight  int
+	InFlightWait time.Duration
+	// Optional: without it there is no metrics server nor metrics middleware.
+	MetricsAddr string
 }
 
 func loadConfig() (Config, error) {
@@ -61,6 +68,18 @@ func loadConfig() (Config, error) {
 
 		cfg.MaxBodyBytes = maxBody
 	}
+
+	cfg.MaxInFlight, err = config.OptionalPositiveInt("HTTP_MAX_IN_FLIGHT")
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.InFlightWait, err = config.OptionalSeconds("HTTP_IN_FLIGHT_WAIT")
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.MetricsAddr = strings.TrimSpace(os.Getenv("METRICS_ADDR"))
 
 	return cfg, nil
 }
