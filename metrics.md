@@ -17,6 +17,8 @@ Load test results for an API built on this architecture (same `platform/` layers
 
 On ECS this is an EC2 launch type size (`cpu: 205`, `memory: 205`). Fargate starts at 0.25 vCPU / 512 MB, which only adds headroom.
 
+`GOMAXPROCS` and `GOMEMLIMIT` are not part of the build: the same image runs on any size, and both go in the task's environment (see item 6).
+
 ## How it was measured
 
 - The API ran in a cgroup v2 scope with a hard CPU quota and memory cap, the same mechanism ECS uses: `systemd-run --user --scope -p CPUQuota=20% -p MemoryMax=205M env GOMAXPROCS=1 GOMEMLIMIT=170MiB ./api`.
@@ -126,10 +128,28 @@ Lives in `platform/observability`, wired in `cmd/api/main.go`; `database.DB.Stat
 
 **Status: implemented.**
 
-Document, and optionally set in `Dockerfile` or the task definition:
-
 - `GOMEMLIMIT` at about 85% of the memory limit, so the GC works harder before the kernel kills the process. The runtime does not read the cgroup memory limit by itself.
-- `GOMAXPROCS=1` below one vCPU. That is what the results were measured with; more threads than the quota only adds throttling.
+- `GOMAXPROCS=1` below one vCPU. That is what the results were measured with; more threads than the quota only adds throttling. Since Go 1.25 the default follows the cgroup CPU quota, but it never goes below 2, so a 0.2 vCPU task still runs 2 threads without it. A limit set as CPU shares instead of a quota is not seen by the runtime at all.
+
+#### Where to set them
+
+Both are read by the Go runtime when the process starts, before `main` runs. The binary and the image stay the same for every task size; only the environment changes.
+
+- **ECS task definition**: in the container's `environment`, not in `command`. The image is `scratch` with `ENTRYPOINT ["/api"]`: there is no shell and no `env` binary, so anything in `command` is passed to `/api` as arguments.
+
+  ```json
+  "environment": [
+    { "name": "GOMAXPROCS", "value": "1" },
+    { "name": "GOMEMLIMIT", "value": "170MiB" }
+  ]
+  ```
+
+- **Docker**: `docker run -e GOMAXPROCS=1 -e GOMEMLIMIT=170MiB junction`, or the same lines in a file passed with `--env-file`.
+- **Not in `.env` with `go run`**: the app loads `.env` with `godotenv` inside `main`, after the runtime has already read its settings, so the values land in the environment but change nothing. Export them in the shell instead: `GOMAXPROCS=1 GOMEMLIMIT=170MiB go run ./cmd/api`.
+
+Change them together with the task size: `GOMEMLIMIT` at about 85% of the new memory, and `GOMAXPROCS` at the vCPU count rounded down, never below 1.
+
+To check what the process is using, `METRICS_ADDR` exposes `go_sched_gomaxprocs_threads` and `go_gc_gomemlimit_bytes`.
 
 No code change: the README configuration table and Capacity section, and commented lines in `.env.example`. The image does not set them, since the right values depend on the task size.
 
