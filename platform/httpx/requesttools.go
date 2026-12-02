@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/not-empty/junction/platform/apperror"
@@ -25,6 +27,7 @@ var statusByKind = map[apperror.Kind]int{
 	apperror.NotFound:        http.StatusNotFound,
 	apperror.Conflict:        http.StatusConflict,
 	apperror.PayloadTooLarge: http.StatusRequestEntityTooLarge,
+	apperror.Unavailable:     http.StatusServiceUnavailable,
 }
 
 type errorBody struct {
@@ -83,6 +86,10 @@ func ResponseError(w http.ResponseWriter, err error) {
 		slog.Error("failed to encode error response", "error", err)
 		ResponseInternalError(w)
 		return
+	}
+
+	if appErr.RetryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(appErr.RetryAfter.Seconds()))))
 	}
 
 	execResponse(w, statusCode, responseEncoded)

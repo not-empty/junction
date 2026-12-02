@@ -116,6 +116,11 @@ func (d *DB) Ping(ctx context.Context) error {
 	return d.pool.PingContext(ctx)
 }
 
+// Stats reports the connection pool, for metrics.
+func (d *DB) Stats() sql.DBStats {
+	return d.pool.Stats()
+}
+
 func (d *DB) Close() error {
 	return d.pool.Close()
 }

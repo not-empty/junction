@@ -23,7 +23,7 @@ func Dispatcher(registry Registry, timeout time.Duration) Handler {
 		err := handler(ctx, msg)
 
 		var appErr *apperror.Error
-		if errors.As(err, &appErr) {
+		if errors.As(err, &appErr) && !appErr.Temporary() {
 			slog.Warn("event discarded", "topic", msg.Topic, "key", msg.Key, "error", err)
 			return nil
 		}
