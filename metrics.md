@@ -119,6 +119,7 @@ Optional, enabled by `METRICS_ADDR` (e.g. `:9091`). Without it there is no metri
 - `http_server_request_duration_seconds{method,route}` histogram.
 - `http_server_requests_in_flight` gauge.
 - `http_server_requests_rejected_total{method}`, fed by the `OnReject` hook from item 2.
+- The `method` label keeps only GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS; any other method (CONNECT, TRACE or an arbitrary token, which `net/http` accepts) is labelled `other`, so a client cannot create one series per method.
 - A collector for `database/sql` `DB.Stats()`: in use, idle, wait count, wait duration. The pool waits in the results come from it.
 - Go runtime and process collectors (goroutines, GC, RSS, CPU, open files).
 

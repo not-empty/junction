@@ -148,3 +148,47 @@ func TestCountRejectedByMethod(t *testing.T) {
 		t.Errorf("rejected{method=POST} = %v, want 1", got)
 	}
 }
+
+func TestCountRejectedUnknownMethodIsOther(t *testing.T) {
+	m := New()
+
+	for _, method := range []string{"FOO", "XYZ123", http.MethodTrace} {
+		m.CountRejected(httptest.NewRequest(method, "/items", nil))
+	}
+
+	if got := testutil.ToFloat64(m.rejected.WithLabelValues(otherMethod)); got != 3 {
+		t.Errorf("rejected{method=other} = %v, want 3", got)
+	}
+	if got := testutil.CollectAndCount(m.rejected); got != 1 {
+		t.Errorf("rejected series = %d, want 1", got)
+	}
+}
+
+func TestMiddlewareUnknownMethodIsOther(t *testing.T) {
+	m := New()
+	handler := newTestServer(m)
+
+	for _, method := range []string{"FOO", "XYZ123", http.MethodConnect, http.MethodTrace} {
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, "/nothing/here", nil))
+	}
+
+	if got := testutil.ToFloat64(m.requests.WithLabelValues(otherMethod, unmatchedRoute, "404")); got != 4 {
+		t.Errorf("requests{method=other,route=unmatched,code=404} = %v, want 4", got)
+	}
+	if got := testutil.CollectAndCount(m.requests); got != 1 {
+		t.Errorf("requests series = %d, want 1", got)
+	}
+}
+
+func TestMethodOfKeepsKnownMethods(t *testing.T) {
+	known := []string{
+		http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions,
+	}
+
+	for _, method := range known {
+		if got := methodOf(httptest.NewRequest(method, "/", nil)); got != method {
+			t.Errorf("methodOf(%s) = %q, want %q", method, got, method)
+		}
+	}
+}

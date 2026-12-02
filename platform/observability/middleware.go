@@ -60,7 +60,7 @@ func (m *Metrics) Middleware(next http.Handler) http.Handler {
 				status = http.StatusOK
 			}
 
-			labels := []string{r.Method, routeOf(r), strconv.Itoa(status)}
+			labels := []string{methodOf(r), routeOf(r), strconv.Itoa(status)}
 			m.requests.WithLabelValues(labels...).Inc()
 			m.duration.WithLabelValues(labels...).Observe(time.Since(start).Seconds())
 
@@ -71,6 +71,23 @@ func (m *Metrics) Middleware(next http.Handler) http.Handler {
 
 		next.ServeHTTP(recorder, r)
 	})
+}
+
+// otherMethod labels the requests whose method is not one of the known ones.
+const otherMethod = "other"
+
+// methodOf answers the method for the method label. net/http accepts any
+// token as a method, so only the methods an API serves keep their own label
+// and the rest (CONNECT, TRACE and arbitrary tokens) share otherMethod: a
+// client sending random methods cannot create one series per method.
+func methodOf(r *http.Request) string {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions:
+		return r.Method
+	default:
+		return otherMethod
+	}
 }
 
 // routeOf answers the path of the matched pattern ("/item/{id}"): the method

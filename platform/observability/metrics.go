@@ -74,5 +74,5 @@ func (m *Metrics) RegisterDB(name string, db DBStatsProvider) {
 // CountRejected counts a request the in-flight limit refused. It never reaches
 // the mux, so Middleware does not see it.
 func (m *Metrics) CountRejected(r *http.Request) {
-	m.rejected.WithLabelValues(r.Method).Inc()
+	m.rejected.WithLabelValues(methodOf(r)).Inc()
 }
