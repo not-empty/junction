@@ -15,8 +15,12 @@ type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func QueryOne[T any](ctx context.Context, db *DB, scan func(Scanner) (T, error), query string, args ...any) (T, error) {
-	item, err := scan(db.querier(ctx).QueryRowContext(ctx, db.query(query), args...))
+func QueryOne[T any](ctx context.Context, db *DB, scan func(Scanner) (T, error), query string, args ...any) (item T, err error) {
+	query = db.query(query)
+	ctx, done := db.observe(ctx, operationOf(query), query)
+	defer func() { done(err) }()
+
+	item, err = scan(db.querier(ctx).QueryRowContext(ctx, query, args...))
 	if err != nil {
 		var zero T
 		return zero, mapError(err)
@@ -25,8 +29,14 @@ func QueryOne[T any](ctx context.Context, db *DB, scan func(Scanner) (T, error),
 	return item, nil
 }
 
-func QueryMany[T any](ctx context.Context, db *DB, scan func(Scanner) (T, error), query string, args ...any) ([]T, error) {
-	rows, err := db.querier(ctx).QueryContext(ctx, db.query(query), args...)
+// The span and the elapsed time cover reading every row, which is time spent
+// waiting on the database too.
+func QueryMany[T any](ctx context.Context, db *DB, scan func(Scanner) (T, error), query string, args ...any) (_ []T, err error) {
+	query = db.query(query)
+	ctx, done := db.observe(ctx, operationOf(query), query)
+	defer func() { done(err) }()
+
+	rows, err := db.querier(ctx).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -64,8 +74,12 @@ func Insert(ctx context.Context, db *DB, query string, id string, args ...any) (
 	return id, nil
 }
 
-func Exec(ctx context.Context, db *DB, query string, args ...any) (int64, error) {
-	result, err := db.querier(ctx).ExecContext(ctx, db.query(query), args...)
+func Exec(ctx context.Context, db *DB, query string, args ...any) (_ int64, err error) {
+	query = db.query(query)
+	ctx, done := db.observe(ctx, operationOf(query), query)
+	defer func() { done(err) }()
+
+	result, err := db.querier(ctx).ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, mapError(err)
 	}

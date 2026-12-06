@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/not-empty/junction/platform/config"
@@ -26,6 +27,8 @@ type Config struct {
 	PromoteIntervalSeconds float64
 	ReapIntervalSeconds    float64
 	JobTimeout             time.Duration
+	// Optional: without it there is no metrics server.
+	MetricsAddr string
 }
 
 func loadConfig() (Config, error) {
@@ -60,6 +63,7 @@ func loadConfig() (Config, error) {
 		PromoteIntervalSeconds: promoteIntervalSeconds,
 		ReapIntervalSeconds:    reapIntervalSeconds,
 		JobTimeout:             jobTimeout,
+		MetricsAddr:            strings.TrimSpace(os.Getenv("METRICS_ADDR")),
 	}
 
 	return cfg, nil

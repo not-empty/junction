@@ -11,6 +11,7 @@ import (
 	"github.com/not-empty/junction/platform/bootstrap"
 	"github.com/not-empty/junction/platform/event"
 	"github.com/not-empty/junction/platform/event/kafka"
+	"github.com/not-empty/junction/platform/observability"
 )
 
 func main() {
@@ -41,6 +42,17 @@ func run() error {
 
 	defer closeDeps()
 
+	telemetry, err := observability.Setup(ctx, observability.Options{
+		Service:     "junction-event",
+		MetricsAddr: cfg.MetricsAddr,
+		DB:          deps.DB,
+	})
+	if err != nil {
+		return err
+	}
+
+	defer telemetry.Shutdown()
+
 	registry := bootstrap.MountEvents(deps, modules)
 
 	subscriber := kafka.NewSubscriber(kafka.Config{
@@ -55,5 +67,5 @@ func run() error {
 
 	slog.Info("event consumer started", "topics", registry.Topics(), "group", cfg.KafkaGroupID)
 
-	return subscriber.Run(ctx, event.Dispatcher(registry, cfg.HandlerTimeout))
+	return subscriber.Run(ctx, event.Dispatcher(registry, cfg.HandlerTimeout, telemetry.EventObserver()))
 }

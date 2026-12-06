@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"{{.Module}}/internal/modules/{{.Lower}}/domain"
@@ -27,20 +28,26 @@ func newRepository(t *testing.T) (*{{.Pascal}}Repository, sqlmock.Sqlmock) {
 	return New{{.Pascal}}Repository(database.NewFromPool(pool)), mock
 }
 
+var columns = []string{"id", "name", "created_at", "updated_at"}
+
 func TestGetOneScansTheRow(t *testing.T) {
 	repository, mock := newRepository(t)
 
-	mock.ExpectQuery("SELECT id FROM {{.Table}}").
+	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	updated := created.Add(time.Hour)
+
+	mock.ExpectQuery(`SELECT id, name, created_at, updated_at FROM {{.Table}} WHERE id = \? AND deleted_at IS NULL`).
 		WithArgs("an-id").
-		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("an-id"))
+		WillReturnRows(sqlmock.NewRows(columns).AddRow("an-id", "a name", created, updated))
 
 	{{.Camel}}, err := repository.GetOne(context.Background(), "an-id")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if {{.Camel}}.ID != "an-id" {
-		t.Errorf("got id %q, want %q", {{.Camel}}.ID, "an-id")
+	want := domain.{{.Pascal}}{ID: "an-id", Name: "a name", CreatedAt: created, UpdatedAt: updated}
+	if {{.Camel}}.ID != want.ID || {{.Camel}}.Name != want.Name || !{{.Camel}}.CreatedAt.Equal(want.CreatedAt) || !{{.Camel}}.UpdatedAt.Equal(want.UpdatedAt) {
+		t.Errorf("got %+v, want %+v", {{.Camel}}, want)
 	}
 
 	assertExpectations(t, mock)
@@ -49,9 +56,9 @@ func TestGetOneScansTheRow(t *testing.T) {
 func TestGetOneMapsNoRowsToNotFound(t *testing.T) {
 	repository, mock := newRepository(t)
 
-	mock.ExpectQuery("SELECT id FROM {{.Table}}").
+	mock.ExpectQuery("SELECT id, name, created_at, updated_at FROM {{.Table}}").
 		WithArgs("an-id").
-		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+		WillReturnRows(sqlmock.NewRows(columns))
 
 	_, err := repository.GetOne(context.Background(), "an-id")
 
@@ -65,17 +72,17 @@ func TestGetOneMapsNoRowsToNotFound(t *testing.T) {
 func TestListWithoutCursorFetchesTheFirstPage(t *testing.T) {
 	repository, mock := newRepository(t)
 
-	mock.ExpectQuery(`SELECT id FROM {{.Table}} WHERE deleted_at IS NULL ORDER BY id DESC LIMIT \?`).
+	mock.ExpectQuery(`SELECT id, name, created_at, updated_at FROM {{.Table}} WHERE deleted_at IS NULL ORDER BY id DESC LIMIT \?`).
 		WithArgs(domain.DefaultPageSize + 1).
-		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("an-id"))
+		WillReturnRows(sqlmock.NewRows(columns).AddRow("an-id", "a name", time.Now(), time.Now()))
 
 	{{.Camel}}List, err := repository.List(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if len({{.Camel}}List) != 1 || {{.Camel}}List[0].ID != "an-id" {
-		t.Errorf("got %+v, want a single item with id %q", {{.Camel}}List, "an-id")
+	if len({{.Camel}}List) != 1 || {{.Camel}}List[0].ID != "an-id" || {{.Camel}}List[0].Name != "a name" {
+		t.Errorf("got %+v, want a single item with id %q and name %q", {{.Camel}}List, "an-id", "a name")
 	}
 
 	assertExpectations(t, mock)
@@ -84,9 +91,9 @@ func TestListWithoutCursorFetchesTheFirstPage(t *testing.T) {
 func TestListWithCursorFetchesAfterIt(t *testing.T) {
 	repository, mock := newRepository(t)
 
-	mock.ExpectQuery(`SELECT id FROM {{.Table}} WHERE deleted_at IS NULL AND id < \? ORDER BY id DESC LIMIT \?`).
+	mock.ExpectQuery(`SELECT id, name, created_at, updated_at FROM {{.Table}} WHERE deleted_at IS NULL AND id < \? ORDER BY id DESC LIMIT \?`).
 		WithArgs("a-cursor", domain.DefaultPageSize+1).
-		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+		WillReturnRows(sqlmock.NewRows(columns))
 
 	_, err := repository.List(context.Background(), "a-cursor")
 	if err != nil {

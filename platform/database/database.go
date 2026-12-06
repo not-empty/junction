@@ -35,6 +35,9 @@ type DB struct {
 	// rebind rewrites the ? placeholders the repositories are written with
 	// into the driver's own syntax. Nil when the driver already takes ?.
 	rebind func(string) string
+	// system names the database in spans: mysql or postgresql.
+	system   string
+	observer Observer
 }
 
 type txKey struct{}
@@ -59,7 +62,15 @@ func Open(ctx context.Context, cfg Config) (*DB, error) {
 		return nil, fmt.Errorf("pinging database: %w", err)
 	}
 
-	return &DB{pool: pool, rebind: rebind}, nil
+	return &DB{pool: pool, rebind: rebind, system: systemOf(cfg.Driver)}, nil
+}
+
+func systemOf(driver string) string {
+	if driver == config.DriverPostgres {
+		return "postgresql"
+	}
+
+	return "mysql"
 }
 
 func openPool(cfg Config) (*sql.DB, func(string) string, error) {
@@ -109,7 +120,7 @@ func openPostgres(dsn string) (*sql.DB, error) {
 // NewFromPool skips the DSN parsing and the ping Open does, so a test can
 // inject a pool backed by a fake driver. Queries keep their ? placeholders.
 func NewFromPool(pool *sql.DB) *DB {
-	return &DB{pool: pool}
+	return &DB{pool: pool, system: "other_sql"}
 }
 
 func (d *DB) Ping(ctx context.Context) error {
@@ -130,7 +141,10 @@ func (d *DB) WithTx(ctx context.Context, fn func(ctx context.Context) error) err
 		return fn(ctx)
 	}
 
+	_, done := d.observe(ctx, opBegin, "")
 	tx, err := d.pool.BeginTx(ctx, nil)
+	done(err)
+
 	if err != nil {
 		return fmt.Errorf("beginning transaction: %w", err)
 	}
@@ -141,7 +155,11 @@ func (d *DB) WithTx(ctx context.Context, fn func(ctx context.Context) error) err
 		return err
 	}
 
-	return tx.Commit()
+	_, done = d.observe(ctx, opCommit, "")
+	err = tx.Commit()
+	done(err)
+
+	return err
 }
 
 func (d *DB) query(query string) string {

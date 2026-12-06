@@ -16,6 +16,9 @@ type {{.Pascal}}RepositoryInterface interface {
 	Delete(ctx context.Context, id string) error
 }
 
+// The columns every read returns, in the order scan{{.Pascal}} reads them.
+const {{.Camel}}Columns = "id, name, created_at, updated_at"
+
 type {{.Pascal}}Repository struct {
 	db *database.DB
 }
@@ -47,19 +50,14 @@ func (r *{{.Pascal}}Repository) GetOne(ctx context.Context, id string) (domain.{
 	return database.QueryOne(
 		ctx,
 		r.db,
-		func(s database.Scanner) (domain.{{.Pascal}}, error) {
-			var {{.Camel}} domain.{{.Pascal}}
-			err := s.Scan(&{{.Camel}}.ID)
-
-			return {{.Camel}}, err
-		},
-		"SELECT id FROM {{.Table}} WHERE id = ? AND deleted_at IS NULL",
+		scan{{.Pascal}},
+		"SELECT "+{{.Camel}}Columns+" FROM {{.Table}} WHERE id = ? AND deleted_at IS NULL",
 		id,
 	)
 }
 
 func (r *{{.Pascal}}Repository) List(ctx context.Context, cursor string) ([]domain.{{.Pascal}}, error) {
-	query := "SELECT id FROM {{.Table}} WHERE deleted_at IS NULL"
+	query := "SELECT " + {{.Camel}}Columns + " FROM {{.Table}} WHERE deleted_at IS NULL"
 	args := []any{}
 
 	if cursor != "" {
@@ -70,18 +68,7 @@ func (r *{{.Pascal}}Repository) List(ctx context.Context, cursor string) ([]doma
 	query += " ORDER BY id DESC LIMIT ?"
 	args = append(args, domain.DefaultPageSize+1)
 
-	return database.QueryMany(
-		ctx,
-		r.db,
-		func(s database.Scanner) (domain.{{.Pascal}}, error) {
-			var {{.Camel}} domain.{{.Pascal}}
-			err := s.Scan(&{{.Camel}}.ID)
-
-			return {{.Camel}}, err
-		},
-		query,
-		args...,
-	)
+	return database.QueryMany(ctx, r.db, scan{{.Pascal}}, query, args...)
 }
 
 func (r *{{.Pascal}}Repository) Update(ctx context.Context, id string, {{.Camel}} domain.{{.Pascal}}Update) error {
@@ -124,4 +111,12 @@ func (r *{{.Pascal}}Repository) Delete(ctx context.Context, id string) error {
 	}
 
 	return nil
+}
+
+func scan{{.Pascal}}(s database.Scanner) (domain.{{.Pascal}}, error) {
+	var {{.Camel}} domain.{{.Pascal}}
+
+	err := s.Scan(&{{.Camel}}.ID, &{{.Camel}}.Name, &{{.Camel}}.CreatedAt, &{{.Camel}}.UpdatedAt)
+
+	return {{.Camel}}, err
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/not-empty/junction/platform/bootstrap"
+	"github.com/not-empty/junction/platform/observability"
 	"github.com/not-empty/junction/platform/queue"
 	"github.com/not-empty/omniq-go/src/omniq"
 )
@@ -36,6 +37,17 @@ func run() error {
 
 	defer closeDeps()
 
+	telemetry, err := observability.Setup(context.Background(), observability.Options{
+		Service:     "junction-worker",
+		MetricsAddr: cfg.MetricsAddr,
+		DB:          deps.DB,
+	})
+	if err != nil {
+		return err
+	}
+
+	defer telemetry.Shutdown()
+
 	handler, ok := bootstrap.MountQueues(deps, modules)[cfg.Queue]
 	if !ok {
 		return fmt.Errorf("queue %q is not registered", cfg.Queue)
@@ -54,7 +66,7 @@ func run() error {
 
 	return client.Consume(omniq.ConsumeOpts{
 		Queue:            cfg.Queue,
-		Handler:          queue.OmniqHandler(handler, cfg.JobTimeout),
+		Handler:          queue.OmniqHandler(handler, cfg.JobTimeout, telemetry.QueueObserver()),
 		PollIntervalS:    cfg.PollIntervalSeconds,
 		PromoteIntervalS: cfg.PromoteIntervalSeconds,
 		ReapIntervalS:    cfg.ReapIntervalSeconds,

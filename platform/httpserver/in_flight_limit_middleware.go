@@ -23,13 +23,17 @@ type InFlightLimit struct {
 	Wait        time.Duration
 	// Optional: told about every refused request (e.g. Metrics.CountRejected).
 	OnReject func(r *http.Request)
+	// Optional: told how long a request that found every slot taken waited,
+	// and whether it got one (e.g. observability.InFlightWaitHook). The
+	// requests that found a free slot at once never wait and are not reported.
+	OnWait func(r *http.Request, waited time.Duration, admitted bool)
 }
 
 // NewInFlightLimitMiddleware refuses with 503 and Retry-After a request that
 // finds every slot taken for the whole wait, instead of letting it queue.
 // Above its capacity the API would otherwise take every request, answer all of
 // them slowly and pile up goroutines and database connections until it
-// collapses (see metrics.md); refusing the excess keeps the accepted ones fast.
+// collapses; refusing the excess keeps the accepted ones fast.
 //
 // It must run after the CORS middleware, so the refusal carries the CORS
 // headers (without them the browser hides the 503 from the front) and the
@@ -69,7 +73,14 @@ func NewInFlightLimitMiddleware(limit InFlightLimit) Middleware {
 			select {
 			case slots <- struct{}{}:
 			default:
-				if !waitForSlot(r, slots, wait) {
+				start := time.Now()
+				admitted := waitForSlot(r, slots, wait)
+
+				if limit.OnWait != nil {
+					limit.OnWait(r, time.Since(start), admitted)
+				}
+
+				if !admitted {
 					refuse(w, r)
 					return
 				}
