@@ -28,7 +28,7 @@ func TestDispatcherDiscardsPermanentErrorsAndRetriesTheOthers(t *testing.T) {
 			registry := Registry{}
 			registry.Register("topic", func(ctx context.Context, msg Message) error { return c.err })
 
-			err := Dispatcher(registry, time.Second)(context.Background(), Message{Topic: "topic"})
+			err := Dispatcher(registry, time.Second, nil)(context.Background(), Message{Topic: "topic"})
 
 			if (err != nil) != c.wantErr {
 				t.Errorf("err = %v, want error %v", err, c.wantErr)

@@ -5,6 +5,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // unmatchedRoute labels the requests no pattern matched (404/405), so a scan
@@ -36,13 +39,18 @@ func (s *statusRecorder) Unwrap() http.ResponseWriter {
 	return s.ResponseWriter
 }
 
-// Middleware measures every request. It must be the innermost middleware,
-// right around the ServeMux: the mux writes the matched pattern into the
-// *http.Request it receives, and only this one sees that same request.
+// Middleware measures every request, and the time it spent on the database.
+// It must be the innermost middleware, right around the ServeMux: the mux
+// writes the matched pattern into the *http.Request it receives, and only this
+// one sees that same request. It also names the request's span after the
+// pattern, so NameSpan is not needed next to it.
 func (m *Metrics) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		recorder := &statusRecorder{ResponseWriter: w}
+
+		ctx, timer := withDBTimer(r.Context())
+		r = r.WithContext(ctx)
 
 		m.inFlight.Inc()
 
@@ -60,9 +68,15 @@ func (m *Metrics) Middleware(next http.Handler) http.Handler {
 				status = http.StatusOK
 			}
 
+			nameSpan(r)
+
 			labels := []string{methodOf(r), routeOf(r), strconv.Itoa(status)}
 			m.requests.WithLabelValues(labels...).Inc()
-			m.duration.WithLabelValues(labels...).Observe(time.Since(start).Seconds())
+			observe(r.Context(), m.duration.WithLabelValues(labels...), time.Since(start).Seconds())
+
+			dbTime, queries := timer.read()
+			observe(r.Context(), m.reqDBTime.WithLabelValues(labels...), dbTime.Seconds())
+			m.reqQueries.WithLabelValues(labels...).Add(float64(queries))
 
 			if rec != nil {
 				panic(rec)
@@ -71,6 +85,35 @@ func (m *Metrics) Middleware(next http.Handler) http.Handler {
 
 		next.ServeHTTP(recorder, r)
 	})
+}
+
+// NameSpan names the request's span after the route pattern when there are
+// traces but no metrics. Innermost, for the same reason as Middleware.
+func NameSpan(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer nameSpan(r)
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+// nameSpan turns the span TraceMiddleware started ("GET") into "GET
+// /product/{id}", once the mux has matched the pattern.
+func nameSpan(r *http.Request) {
+	span := trace.SpanFromContext(r.Context())
+	if !span.IsRecording() || r.Pattern == "" {
+		return
+	}
+
+	route := routeOf(r)
+	span.SetName(methodOf(r) + " " + route)
+	span.SetAttributes(attribute.String("http.route", route))
+}
+
+// CountRejected counts a request the in-flight limit refused. It never reaches
+// the mux, so Middleware does not see it.
+func (m *Metrics) CountRejected(r *http.Request) {
+	m.rejected.WithLabelValues(methodOf(r)).Inc()
 }
 
 // otherMethod labels the requests whose method is not one of the known ones.

@@ -42,11 +42,16 @@ func TestInFlightLimitRefusesWhenEverySlotStaysTaken(t *testing.T) {
 	var started sync.WaitGroup
 	release := make(chan struct{})
 	var rejected atomic.Int32
+	var waited time.Duration
+	admitted := true
 
 	handler := NewInFlightLimitMiddleware(InFlightLimit{
 		MaxInFlight: 2,
 		Wait:        20 * time.Millisecond,
 		OnReject:    func(r *http.Request) { rejected.Add(1) },
+		OnWait: func(r *http.Request, d time.Duration, ok bool) {
+			waited, admitted = d, ok
+		},
 	})(blockingHandler(&started, release))
 
 	done := fill(t, handler, 2, &started)
@@ -63,6 +68,9 @@ func TestInFlightLimitRefusesWhenEverySlotStaysTaken(t *testing.T) {
 	if rejected.Load() != 1 {
 		t.Errorf("OnReject called %d times, want 1", rejected.Load())
 	}
+	if admitted || waited < 20*time.Millisecond {
+		t.Errorf("OnWait got waited=%v admitted=%v, want the whole wait and not admitted", waited, admitted)
+	}
 
 	close(release)
 	done.Wait()
@@ -72,7 +80,17 @@ func TestInFlightLimitLetsARequestInWhenASlotFrees(t *testing.T) {
 	var started sync.WaitGroup
 	release := make(chan struct{})
 
-	handler := NewInFlightLimitMiddleware(InFlightLimit{MaxInFlight: 1, Wait: 2 * time.Second})(blockingHandler(&started, release))
+	var waits atomic.Int32
+	var admitted atomic.Bool
+
+	handler := NewInFlightLimitMiddleware(InFlightLimit{
+		MaxInFlight: 1,
+		Wait:        2 * time.Second,
+		OnWait: func(r *http.Request, d time.Duration, ok bool) {
+			waits.Add(1)
+			admitted.Store(ok)
+		},
+	})(blockingHandler(&started, release))
 
 	done := fill(t, handler, 1, &started)
 
@@ -87,6 +105,9 @@ func TestInFlightLimitLetsARequestInWhenASlotFrees(t *testing.T) {
 
 	if w.Code != http.StatusOK {
 		t.Errorf("status = %d, want 200 once the slot freed", w.Code)
+	}
+	if waits.Load() != 1 || !admitted.Load() {
+		t.Errorf("OnWait called %d times, admitted=%v; want once, admitted (the first request never waits)", waits.Load(), admitted.Load())
 	}
 
 	done.Wait()

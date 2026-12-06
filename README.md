@@ -204,11 +204,14 @@ Every process reads its settings from environment variables. A `.env` file in th
 | `MAX_BODY_BYTES` | api | `1048576` | Largest accepted request body |
 | `HTTP_MAX_IN_FLIGHT` | api | unset (no limit) | Requests answered at the same time. Above it a request waits for a slot, then gets `503` with `Retry-After: 1`. `GET /health` is never limited. See [Capacity](#capacity) |
 | `HTTP_IN_FLIGHT_WAIT` | api | `0.1` | How long a request waits for a slot: seconds (`0.1`) or a Go duration (`100ms`) |
-| `METRICS_ADDR` | api | unset (off) | Address of the Prometheus `/metrics` server, e.g. `127.0.0.1:9091`. Keep it private |
+| `METRICS_ADDR` | all | unset (off) | Address of the Prometheus `/metrics` server, e.g. `127.0.0.1:9091`. Keep it private, and give each process on the same host its own port. See [Observability](#observability) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | all | unset (off) | OTLP/HTTP collector for traces, e.g. `http://localhost:4318`. The other standard `OTEL_*` variables apply too |
+| `OTEL_SERVICE_NAME` | all | `junction-api`, `junction-worker`, `junction-event` | Service name in the traces |
+| `OTEL_TRACES_SAMPLER` | all | `parentbased_always_on` | Use `parentbased_traceidratio` with `OTEL_TRACES_SAMPLER_ARG=0.1` to keep 10% under load |
 | `DB_MAX_OPEN_CONNS` | all | `25` | Connection pool size. Keep it above `HTTP_MAX_IN_FLIGHT` |
 | `DB_MAX_IDLE_CONNS` | all | `10` | Idle connections kept in the pool |
 | `GOMAXPROCS` | all | CPU count | Read by the Go runtime. Set `1` below one vCPU |
-| `GOMEMLIMIT` | all | unset | Read by the Go runtime. About 85% of the container memory, e.g. `170MiB` for 205 MB |
+| `GOMEMLIMIT` | all | unset | Read by the Go runtime. About 85% of the container memory |
 | `REDIS_HOST` | worker | required | omniq Redis host |
 | `REDIS_PORT` | worker | required | omniq Redis port |
 | `KAFKA_BROKERS` | event | required | Comma-separated broker list |
@@ -224,24 +227,61 @@ Every process connects to the database on start, since all entries share the sam
 
 ## Capacity
 
-An API on this architecture was load tested on 0.2 vCPU and 205 MB; [metrics.md](metrics.md) has the method and the numbers. In short:
-
-- CPU is the limit, not memory: it stayed under 50 MB while CPU was pinned at the quota.
-- Without a limit, overload becomes a queue for everyone: latency goes past a second and goroutines grow without bound.
-- With `HTTP_MAX_IN_FLIGHT=16` it kept answering at its ceiling with p95 around 100 ms and refused the excess with `503` in under 100 ms.
-
-Starting point for a 0.2 vCPU / 205 MB task:
-
-```
-HTTP_MAX_IN_FLIGHT=16
-HTTP_IN_FLIGHT_WAIT=0.1
-GOMAXPROCS=1
-GOMEMLIMIT=170MiB
-```
-
 Scale the in-flight limit with CPU, not memory, keep it below `DB_MAX_OPEN_CONNS`, and scale out on requests per task rather than on CPU: with a hard quota CPU reads 100% long before latency moves. Clients should retry only `GET` on `503`, honoring `Retry-After` with backoff and jitter.
 
-Set `METRICS_ADDR` to measure your own service: `http_server_requests_rejected_total` counts refusals, `http_server_requests_in_flight` and `go_sql_*` show whether requests are waiting on the database pool.
+Set `METRICS_ADDR` to measure your own service: `http_server_requests_rejected_total` counts refusals, `http_server_in_flight_wait_seconds` shows how long requests wait for a slot, and `go_sql_*` with `http_server_db_duration_seconds` show whether requests are waiting on the database.
+
+---
+
+## Observability
+
+Two independent switches, both off by default and both on every process (api, worker, event):
+
+- **Metrics**: `METRICS_ADDR` serves Prometheus `/metrics` on a private port, apart from the API.
+- **Traces**: `OTEL_EXPORTER_OTLP_ENDPOINT` sends OpenTelemetry traces over OTLP/HTTP to any collector (OTel Collector, Jaeger, Tempo, a vendor). Everything else follows the standard `OTEL_*` variables.
+
+### Traces
+
+Every request, job and message is a span, and every database round trip is a child span of it:
+
+```
+GET /product/{id}            811µs   ← request, every middleware included
+└── SELECT product           681µs   ← query, pool wait and row reading included
+```
+
+- HTTP spans continue the caller's `traceparent` and are named after the route pattern (`GET /product/{id}`), never the raw path.
+- Database spans are named `<OPERATION> <table>` and carry the SQL with its placeholders. The values never reach the span.
+- Event handlers continue the trace from the Kafka message's `traceparent` header. Queue jobs continue it from a `traceparent` field in the JSON payload, since omniq jobs have no headers.
+- Log lines written with a context (`slog.InfoContext` and the like) carry `trace_id` and `span_id`.
+
+Spans are exported in batches and never block a request. Under load, sample: `OTEL_TRACES_SAMPLER=parentbased_traceidratio` and `OTEL_TRACES_SAMPLER_ARG=0.1`.
+
+### Metrics
+
+| Metric | Labels | What it answers |
+|--------|--------|-----------------|
+| `http_server_request_duration_seconds` | method, route, code | How long the API takes to answer |
+| `http_server_db_duration_seconds` | method, route, code | How much of that was spent waiting on the database |
+| `http_server_db_queries_total` | method, route, code | Round trips per request (divide by `http_server_requests_total`) |
+| `http_server_requests_total` | method, route, code | Throughput and errors |
+| `http_server_requests_in_flight` | | Requests being answered now |
+| `http_server_requests_rejected_total` | method | Requests refused with `503` by the in-flight limit |
+| `http_server_in_flight_wait_seconds` | outcome | How long the requests that found every slot taken waited |
+| `db_client_operation_duration_seconds` | operation, table | Time of each kind of query |
+| `db_client_operation_errors_total` | operation, table | Failed queries (a missing row is not a failure) |
+| `go_sql_*` | db_name | Connection pool: in use, idle, waits |
+| `queue_jobs_total`, `queue_job_duration_seconds`, `queue_job_db_duration_seconds`, `queue_jobs_in_flight` | queue, outcome | The same for the worker. Outcome is `ok`, `discarded` or `failed` |
+| `event_messages_total`, `event_message_duration_seconds`, `event_message_db_duration_seconds`, `event_messages_in_flight` | topic, outcome | The same for the event consumer |
+| `go_*`, `process_*` | | Go runtime and process: goroutines, GC, memory, CPU |
+
+The database's share of the work is one query away:
+
+```promql
+sum by (route) (rate(http_server_db_duration_seconds_sum[1m]))
+  / sum by (route) (rate(http_server_request_duration_seconds_sum[1m]))
+```
+
+When traces are on, the histograms carry the trace ID of a sampled observation as an exemplar (OpenMetrics format), so a dashboard can open the trace behind a slow bucket.
 
 ---
 
@@ -272,7 +312,7 @@ cmd/
 ├── event/          Kafka entrypoint
 └── migrate/        schema migrations
 internal/
-└── modules/        one folder per domain; health ships as an example
+└── modules/        one folder per domain; health and product (generated, with every entry) ship as examples
 migrations/         versioned SQL, embedded into cmd/migrate
 platform/           shared building blocks, free of business rules
 ├── apperror/       error kinds every entry understands
@@ -283,7 +323,7 @@ platform/           shared building blocks, free of business rules
 ├── httpserver/     server, graceful shutdown, recover, CORS, in-flight limit and body limit middleware
 ├── httpx/          JSON request decoding and responses
 ├── migration/      golang-migrate over the embedded files
-├── observability/  Prometheus metrics on a private port (METRICS_ADDR)
+├── observability/  Prometheus metrics (METRICS_ADDR) and OpenTelemetry traces (OTEL_*)
 ├── payload/        JSON decoding for queue and event payloads
 ├── queue/          queue registry and omniq adapter
 └── validation/     struct validation into field errors

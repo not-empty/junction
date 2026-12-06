@@ -10,12 +10,15 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
+// Handler serves /metrics, in the OpenMetrics format when the scraper asks for
+// it, which is the one that carries the exemplars (trace IDs).
+//
 // Handler serves /metrics. It is never mounted on the API's mux: the metrics
 // stay on a private port, apart from the API's traffic.
 func (m *Metrics) Handler() http.Handler {
 	mux := http.NewServeMux()
 
-	mux.Handle("GET /metrics", promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{}))
+	mux.Handle("GET /metrics", promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{EnableOpenMetrics: true}))
 
 	return mux
 }

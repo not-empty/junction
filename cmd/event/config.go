@@ -21,6 +21,8 @@ type Config struct {
 	KafkaBrokers   []string
 	KafkaGroupID   string
 	HandlerTimeout time.Duration
+	// Optional: without it there is no metrics server.
+	MetricsAddr string
 }
 
 func loadConfig() (Config, error) {
@@ -32,6 +34,7 @@ func loadConfig() (Config, error) {
 	cfg := Config{
 		KafkaGroupID:   defaultGroupID,
 		HandlerTimeout: handlerTimeout,
+		MetricsAddr:    strings.TrimSpace(os.Getenv("METRICS_ADDR")),
 	}
 
 	for _, broker := range strings.Split(os.Getenv("KAFKA_BROKERS"), ",") {

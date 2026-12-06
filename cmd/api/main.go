@@ -40,21 +40,29 @@ func run() error {
 
 	defer closeDeps()
 
-	// Metrics are served on METRICS_ADDR, a private port apart from the API's.
-	var metrics *observability.Metrics
-	if cfg.MetricsAddr != "" {
-		metrics = observability.New()
-		metrics.RegisterDB("main", deps.DB)
+	// Metrics on METRICS_ADDR, a private port apart from the API's; traces to
+	// OTEL_EXPORTER_OTLP_ENDPOINT. Either, both or none.
+	telemetry, err := observability.Setup(ctx, observability.Options{
+		Service:     "junction-api",
+		MetricsAddr: cfg.MetricsAddr,
+		DB:          deps.DB,
+	})
+	if err != nil {
+		return err
 	}
+
+	defer telemetry.Shutdown()
 
 	app := httpserver.NewAPIServer(
 		":"+cfg.Port,
 		bootstrap.MountHTTP(deps, modules),
 	)
 
-	inFlightLimit := httpserver.InFlightLimit{MaxInFlight: cfg.MaxInFlight, Wait: cfg.InFlightWait}
-	if metrics != nil {
-		inFlightLimit.OnReject = metrics.CountRejected
+	inFlightLimit := httpserver.InFlightLimit{
+		MaxInFlight: cfg.MaxInFlight,
+		Wait:        cfg.InFlightWait,
+		OnReject:    telemetry.OnReject(),
+		OnWait:      telemetry.OnWait(),
 	}
 	if cfg.MaxInFlight > 0 {
 		wait := cfg.InFlightWait
@@ -64,6 +72,11 @@ func run() error {
 		slog.Info("in-flight limit", "max_in_flight", cfg.MaxInFlight, "wait", wait)
 	}
 
+	// Outermost, so the request's span covers every other middleware.
+	if outer := telemetry.OuterMiddleware(); outer != nil {
+		app.UseMiddleware(outer)
+	}
+
 	app.UseMiddleware(httpserver.RecoverMiddleware)
 	app.UseMiddleware(httpserver.NewCorsMiddleware(cfg.CORSAllowedOrigins))
 	// After CORS, so a refusal carries the CORS headers and the preflight never
@@ -71,16 +84,9 @@ func run() error {
 	app.UseMiddleware(httpserver.NewInFlightLimitMiddleware(inFlightLimit))
 	app.UseMiddleware(httpserver.NewBodyLimitMiddleware(cfg.MaxBodyBytes))
 
-	if metrics != nil {
-		// Innermost, so it sees the route pattern the mux matched.
-		app.UseMiddleware(metrics.Middleware)
-
-		go func() {
-			err := metrics.Serve(ctx, cfg.MetricsAddr)
-			if err != nil {
-				slog.Error("metrics server stopped", "error", err)
-			}
-		}()
+	// Innermost, so it sees the route pattern the mux matched.
+	if inner := telemetry.InnerMiddleware(); inner != nil {
+		app.UseMiddleware(inner)
 	}
 
 	return app.Run(ctx)

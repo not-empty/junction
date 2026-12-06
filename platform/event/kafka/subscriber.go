@@ -84,7 +84,7 @@ func (s *Subscriber) process(ctx context.Context, handler event.Handler, msg eve
 			return nil
 		}
 
-		slog.Error("event failed", "topic", msg.Topic, "key", msg.Key, "attempt", attempt, "error", err)
+		slog.ErrorContext(ctx, "event failed", "topic", msg.Topic, "key", msg.Key, "attempt", attempt, "error", err)
 
 		if attempt == s.cfg.MaxAttempts {
 			break
